@@ -108,7 +108,7 @@ def main():
                 if acc + sec > keep_t:
                     break
                 acc += sec
-                keep_n = max(keep_n, 0) + 1
+                keep_n += 1
             keep_n = max(1, keep_n)
             cut_at = fr[keep_n - 1][0] + fr[keep_n - 1][1]
             new = buf[:cut_at]
