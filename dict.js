@@ -170,16 +170,8 @@
         : '잘 듣고 써 보세요!';
     }
 
-    // 공책 모드
-    answerShown = false;
-    if (ui.answerBox) ui.answerBox.hidden = true;
-    if (ui.paper) ui.paper.innerHTML = paperHtml(item.text);
-    if (ui.tip) ui.tip.textContent = '';
-    if (ui.gradeRow) ui.gradeRow.hidden = true;
-    if (ui.showBtn) {
-      ui.showBtn.hidden = false;
-      ui.showBtn.textContent = '정답 보기 👀';
-    }
+    // 공책 모드 (정답은 보고 싶을 때만, 한 번 더 누르면 제자리에서 숨겨요)
+    resetAnswer();
 
     // 타자 모드
     if (ui.input) { ui.input.value = ''; ui.input.disabled = false; }
@@ -188,6 +180,7 @@
 
     renderNav();
     renderBanner();
+    scheduleWarm();
   }
   function renderNav() {
     if (ui.prev) ui.prev.disabled = idx === 0 && !reviewMode;
@@ -243,8 +236,9 @@
     if (ui.showBtn) ui.showBtn.hidden = true;
     if (ui.gradeRow) ui.gradeRow.hidden = true;
     if (ui.answerBox) ui.answerBox.hidden = false;
-    if (ui.paper) ui.paper.innerHTML = paperHtml(item.text);
+    if (ui.paper) { ui.paper.hidden = false; ui.paper.innerHTML = paperHtml(item.text); }
     if (ui.tip) {
+      ui.tip.hidden = false;
       ui.tip.innerHTML = `<b>${good ? '⭕ 맞았어요!' : '❌ 다시 연습해 볼까요?'}</b> ${esc(item.tip || '')}`;
     }
     if (ui.result) {
@@ -255,11 +249,68 @@
     if (ui.checkBtn) ui.checkBtn.hidden = true;
   }
 
+  /* ---------- 정답 보기 ↔ 정답 숨기기 (제자리 토글) ---------- */
+  function paintShowBtn() {
+    if (!ui.showBtn) return;
+    ui.showBtn.hidden = false;
+    ui.showBtn.textContent = answerShown ? '정답 숨기기 🙈' : '정답 보기 👀';
+    ui.showBtn.setAttribute('aria-pressed', answerShown ? 'true' : 'false');
+    ui.showBtn.classList.toggle('peek', answerShown);
+  }
+
+  /* on=true → 종이·팁을 펼치고 채점 버튼도 함께 보여 줌
+     on=false → 종이·팁만 접고, 이미 펼쳐 둔 채점 버튼은 그대로 둠 (엄마가 살짝 보고 바로 가릴 수 있게) */
+  function setAnswerShown(on) {
+    const item = curItem();
+    answerShown = !!on;
+    if (ui.paper) {
+      ui.paper.hidden = !answerShown;
+      ui.paper.innerHTML = answerShown ? paperHtml(item.text) : '';
+    }
+    if (ui.tip) {
+      ui.tip.hidden = !answerShown;
+      ui.tip.innerHTML = answerShown ? `<b>이렇게 써요</b> ${esc(item.tip || '')}` : '';
+    }
+    if (answerShown && ui.gradeRow) ui.gradeRow.hidden = false;
+    const gradeVisible = !!(ui.gradeRow && !ui.gradeRow.hidden);
+    if (ui.answerBox) ui.answerBox.hidden = !(answerShown || gradeVisible);
+    paintShowBtn();
+  }
+
+  function resetAnswer() {
+    answerShown = false;
+    if (ui.paper) { ui.paper.hidden = false; ui.paper.innerHTML = ''; }
+    if (ui.tip) { ui.tip.hidden = false; ui.tip.textContent = ''; }
+    if (ui.gradeRow) ui.gradeRow.hidden = true;
+    if (ui.answerBox) ui.answerBox.hidden = true;
+    paintShowBtn();
+  }
+
   /* ---------- 소리 (내장 MP3 · 보통 1.0 / 천천히 0.72) ---------- */
   const MP3_RATE = { normal: 1.0, slow: 0.72 };
 
   function audioSrc(key, i) {
     return `audio/dict/${key}-${i + 1}.mp3`;
+  }
+
+  /* 다음에 들을 문장을 미리 받아 두어 첫 재생이 늦지 않게 해요 */
+  const warmed = new Set();
+  let warmTimer = null;
+  function warmAudio(src) {
+    if (!src || warmed.has(src) || warmed.size > 80) return;
+    warmed.add(src);
+    try {
+      fetch(src, { cache: 'force-cache' }).catch(() => { warmed.delete(src); });
+    } catch (e) { /* 미리 받기는 실패해도 재생에 영향 없음 */ }
+  }
+  function scheduleWarm() {
+    if (warmTimer) clearTimeout(warmTimer);
+    warmTimer = setTimeout(() => {
+      warmTimer = null;
+      if (document.hidden) return;
+      warmAudio(audioSrc(curKey, idx));
+      if (idx + 1 < curRound().items.length) warmAudio(audioSrc(curKey, idx + 1));
+    }, 800);
   }
 
   function pushLog(rec) {
@@ -356,13 +407,15 @@
     pushLog({ kind: 'mp3', src, text, rate: slow ? MP3_RATE.slow : MP3_RATE.normal, playbackRate: a.playbackRate });
     let p = null;
     try { p = a.play(); } catch (e) { p = null; }
-    if (p && typeof p.catch === 'function') {
-      p.catch(() => {
-        if (audioEl !== a || listenMode !== want) return;   /* onerror에서 이미 처리했으면 그대로 */
-        audioEl = null;
-        resetListen();
-        speakFallback(slow, want, text, 'play-rejected');
-      });
+    if (p && typeof p.then === 'function') {
+      p.then(() => { if (audioEl === a) applyRate(a, slow); })   /* iOS가 1.0배로 되돌린 경우 한 번 더 */
+       .catch((err) => {
+          if (err && err.name === 'AbortError') return;          /* 멈추기·문장 전환으로 취소된 것 */
+          if (audioEl !== a || listenMode !== want) return;      /* onerror에서 이미 처리했으면 그대로 */
+          audioEl = null;
+          resetListen();
+          speakFallback(slow, want, text, 'play-rejected');
+       });
     }
     if (window.playSound) playSound('tap');
     return true;
@@ -600,12 +653,7 @@
     if (ui.listenSlow) ui.listenSlow.addEventListener('click', () => speak(true));
     if (ui.showBtn) {
       ui.showBtn.addEventListener('click', () => {
-        answerShown = true;
-        if (ui.answerBox) ui.answerBox.hidden = false;
-        if (ui.paper) ui.paper.innerHTML = paperHtml(curItem().text);
-        if (ui.tip) ui.tip.innerHTML = `<b>이렇게 써요</b> ${esc(curItem().tip || '')}`;
-        if (ui.gradeRow) ui.gradeRow.hidden = false;
-        if (ui.showBtn) ui.showBtn.hidden = true;
+        setAnswerShown(!answerShown);
         if (window.playSound) playSound('tap');
       });
     }
@@ -677,7 +725,22 @@
       select: (key) => { chooseRound(key); return curKey; },
       get item() { return { round: curKey, idx, total: curRound().items.length, text: curItem().text, tip: curItem().tip, mode, reviewMode }; },
       setMode: (m) => { setMode(m); return mode; },
-      showAnswer: () => { if (ui.showBtn) ui.showBtn.click(); return answerShown; },
+      showAnswer: () => { setAnswerShown(true); return answerShown; },
+      hideAnswer: () => { setAnswerShown(false); return answerShown; },
+      toggleAnswer: () => { setAnswerShown(!answerShown); return answerShown; },
+      get answerShown() { return answerShown; },
+      get answerUI() {
+        return {
+          showBtnText: ui.showBtn ? ui.showBtn.textContent : '',
+          showBtnHidden: ui.showBtn ? ui.showBtn.hidden : null,
+          boxHidden: ui.answerBox ? ui.answerBox.hidden : null,
+          paperHidden: ui.paper ? ui.paper.hidden : null,
+          paperText: ui.paper ? ui.paper.textContent : '',
+          tipHidden: ui.tip ? ui.tip.hidden : null,
+          tipText: ui.tip ? ui.tip.textContent : '',
+          gradeHidden: ui.gradeRow ? ui.gradeRow.hidden : null
+        };
+      },
       mark: (good) => { grade(!!good, ''); return results[curKey + ':' + idx]; },
       type: (text) => { if (ui.input) ui.input.value = text; return checkType(); },
       listen: (slow) => speak(!!slow),

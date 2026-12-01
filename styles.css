@@ -922,6 +922,14 @@ body.modal-open{
 .btn-good:active{box-shadow:0 2px 0 #3fae7b}
 
 .dict-answer{margin-top:12px;animation:cardIn .28s ease}
+/* 정답을 펼쳐 둔 동안: 같은 버튼이 '정답 숨기기'로 바뀌어 제자리에서 바로 가려요 */
+#dictShowAnswer.peek{
+  color:var(--pink-600);
+  background:#fff6fb;
+  border:2px solid var(--pink-200);
+  box-shadow:0 5px 0 #ffe0f0, 0 10px 18px rgba(255,143,198,.18);
+}
+#dictShowAnswer.peek:active{box-shadow:0 2px 0 #ffe0f0}
 .dict-paper{
   display:flex;flex-wrap:wrap;gap:5px;
   background:

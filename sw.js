@@ -1,14 +1,14 @@
 /* 공부하랑핑 service worker — 오프라인에서도 열려요 */
-const CACHE = 'harang-math-v10';
+const CACHE = 'harang-math-v11';
 const ASSETS = [
   './',
   'index.html',
-  'styles.css?v=10',
-  'app.js?v=10',
-  'dict-data.js?v=10',
-  'dict.js?v=10',
-  'eng-data.js?v=10',
-  'eng.js?v=10',
+  'styles.css?v=11',
+  'app.js?v=11',
+  'dict-data.js?v=11',
+  'dict.js?v=11',
+  'eng-data.js?v=11',
+  'eng.js?v=11',
   'fonts/HarangSans.woff',
   'manifest.webmanifest',
   'icons/icon-192.png',

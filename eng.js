@@ -172,6 +172,32 @@
     return `audio/eng/${c.key}-${n}.mp3`;
   }
 
+  /* 다음에 들을 문제 소리를 미리 받아 두어 첫 재생이 늦지 않게 해요 */
+  const warmed = new Set();
+  let warmTimer = null;
+  function warmAudio(src) {
+    if (!src || warmed.has(src) || warmed.size > 80) return;
+    warmed.add(src);
+    try {
+      fetch(src, { cache: 'force-cache' }).catch(() => { warmed.delete(src); });
+    } catch (e) { /* 미리 받기는 실패해도 재생에 영향 없음 */ }
+  }
+  function scheduleWarm() {
+    if (warmTimer) clearTimeout(warmTimer);
+    warmTimer = setTimeout(() => {
+      warmTimer = null;
+      if (document.hidden) return;
+      try {
+        warmAudio(audioSrc(curItem()));
+        const len = queueLen();
+        if (idx + 1 < len) {
+          const nx = reviewMode ? reviewQueue[Math.min(idx + 1, reviewQueue.length - 1)] : curCourse().items[idx + 1];
+          if (nx) warmAudio(audioSrc(nx));
+        }
+      } catch (e) { /* 무시 */ }
+    }, 800);
+  }
+
   function pushLog(rec) {
     audioLog.push(Object.assign({ at: Date.now() }, rec));
     if (audioLog.length > 40) audioLog.shift();
@@ -264,13 +290,15 @@
     pushLog({ kind: 'mp3', src, text, rate: slow ? MP3_RATE.slow : MP3_RATE.normal, playbackRate: a.playbackRate });
     let p = null;
     try { p = a.play(); } catch (e) { p = null; }
-    if (p && typeof p.catch === 'function') {
-      p.catch(() => {
-        if (audioEl !== a || listenMode !== want) return;
-        audioEl = null;
-        resetListen();
-        speakFallback(slow, want, text);
-      });
+    if (p && typeof p.then === 'function') {
+      p.then(() => { if (audioEl === a) applyRate(a, slow); })   /* iOS가 1.0배로 되돌린 경우 한 번 더 */
+       .catch((err) => {
+          if (err && err.name === 'AbortError') return;          /* 멈추기·문제 전환으로 취소된 것 */
+          if (audioEl !== a || listenMode !== want) return;
+          audioEl = null;
+          resetListen();
+          speakFallback(slow, want, text);
+       });
     }
     if (window.playSound) playSound('tap');
     return true;
@@ -505,6 +533,7 @@
     renderNav();
     renderReviewBtn();
     renderListen();
+    scheduleWarm();
   }
 
   /* ---------- 채점 ---------- */
@@ -689,6 +718,7 @@
     if (ui.review) ui.review.addEventListener('click', startReview);
     if (ui.reviewExit) ui.reviewExit.addEventListener('click', endReview);
     if (ui.report && window.openReport) ui.report.addEventListener('click', () => window.openReport());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stopSpeak(); });
   }
 
   function init() {
